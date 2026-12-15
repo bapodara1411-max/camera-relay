@@ -106,6 +106,8 @@ const server = http.createServer((req, res) => {
     // PHONE UPLOAD
     if (req.method === 'POST' && pathname === '/push') {
 
+        console.log("PHONE CONNECTED TO /push");
+
         console.log('Phone connected to /push');
 
         res.writeHead(200);
@@ -116,6 +118,9 @@ const server = http.createServer((req, res) => {
         };
 
         req.on('data', chunk => {
+
+            console.log("PHONE DATA RECEIVED:", chunk.length, "bytes");
+            
             state.buffer = Buffer.concat([
                 state.buffer,
                 chunk
