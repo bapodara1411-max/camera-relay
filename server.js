@@ -37,6 +37,7 @@ function broadcastFrame(jpeg) {
 
 function processFrames(state) {
     while (true) {
+
         const boundaryIndex = state.buffer.indexOf(BOUNDARY);
 
         if (boundaryIndex === -1) {
@@ -60,20 +61,40 @@ function processFrames(state) {
             .subarray(BOUNDARY.length, headerEnd)
             .toString();
 
+        console.log("FRAME HEADER:", headers);
+
         const match = headers.match(/Content-Length:\s*(\d+)/i);
 
         if (!match) {
+            console.log("Content-Length missing");
+
             state.buffer = state.buffer.subarray(headerEnd + 4);
             continue;
         }
 
         const frameLength = parseInt(match[1], 10);
+
         const frameStart = headerEnd + 4;
         const frameEnd = frameStart + frameLength;
 
-        if (state.buffer.length < frameEnd + 2) return;
+        if (state.buffer.length < frameEnd + 2) {
+
+            console.log(
+                "WAITING FOR FRAME:",
+                "Expected:", frameLength,
+                "Available:", state.buffer.length - frameStart
+            );
+
+            return;
+        }
 
         const jpeg = state.buffer.subarray(frameStart, frameEnd);
+
+        console.log(
+            "COMPLETE JPEG FRAME:",
+            jpeg.length,
+            "bytes"
+        );
 
         broadcastFrame(jpeg);
 
@@ -83,6 +104,7 @@ function processFrames(state) {
         const now = Date.now();
 
         if (now - lastLogTime >= 5000) {
+
             console.log(
                 `Frames received: ${totalFrames}, ` +
                 `Data received: ${(totalBytes / 1024).toFixed(1)} KB, ` +
@@ -108,8 +130,6 @@ const server = http.createServer((req, res) => {
 
         console.log("PHONE CONNECTED TO /push");
 
-        console.log('Phone connected to /push');
-
         res.writeHead(200);
         res.flushHeaders();
 
@@ -119,8 +139,12 @@ const server = http.createServer((req, res) => {
 
         req.on('data', chunk => {
 
-            console.log("PHONE DATA RECEIVED:", chunk.length, "bytes");
-            
+            console.log(
+                "PHONE DATA RECEIVED:",
+                chunk.length,
+                "bytes"
+            );
+
             state.buffer = Buffer.concat([
                 state.buffer,
                 chunk
@@ -174,14 +198,24 @@ const server = http.createServer((req, res) => {
         });
 
         res.end(`
+            <!DOCTYPE html>
             <html>
-            <head><title>Camera Demo</title></head>
+            <head>
+                <title>Camera Demo</title>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+            </head>
+
             <body style="margin:0;background:black">
+
                 <h3 style="color:white;text-align:center">
                     Camera Demo
                 </h3>
-                <img src="/stream"
-                     style="width:100%;height:auto">
+
+                <img
+                    src="/stream"
+                    style="width:100%;height:auto"
+                >
+
             </body>
             </html>
         `);
