@@ -2,13 +2,10 @@ const http = require('http');
 
 const clients = new Set();
 
-const BOUNDARY = Buffer.from('--frame\r\n');
-
 let totalFrames = 0;
-let totalBytes = 0;
-let lastLogTime = Date.now();
 
 function broadcastFrame(jpeg) {
+
     const header = Buffer.from(
         `--frame\r\n` +
         `Content-Type: image/jpeg\r\n` +
@@ -22,6 +19,7 @@ function broadcastFrame(jpeg) {
     ]);
 
     clients.forEach(client => {
+
         if (client.destroyed) {
             clients.delete(client);
             return;
@@ -35,89 +33,6 @@ function broadcastFrame(jpeg) {
     });
 }
 
-function processFrames(state) {
-    while (true) {
-
-        const boundaryIndex = state.buffer.indexOf(BOUNDARY);
-
-        if (boundaryIndex === -1) {
-            if (state.buffer.length > 1024) {
-                state.buffer = state.buffer.subarray(
-                    state.buffer.length - BOUNDARY.length
-                );
-            }
-            return;
-        }
-
-        if (boundaryIndex > 0) {
-            state.buffer = state.buffer.subarray(boundaryIndex);
-        }
-
-        const headerEnd = state.buffer.indexOf('\r\n\r\n');
-
-        if (headerEnd === -1) return;
-
-        const headers = state.buffer
-            .subarray(BOUNDARY.length, headerEnd)
-            .toString();
-
-        console.log("FRAME HEADER:", headers);
-
-        const match = headers.match(/Content-Length:\s*(\d+)/i);
-
-        if (!match) {
-            console.log("Content-Length missing");
-
-            state.buffer = state.buffer.subarray(headerEnd + 4);
-            continue;
-        }
-
-        const frameLength = parseInt(match[1], 10);
-
-        const frameStart = headerEnd + 4;
-        const frameEnd = frameStart + frameLength;
-
-        if (state.buffer.length < frameEnd + 2) {
-
-            console.log(
-                "WAITING FOR FRAME:",
-                "Expected:", frameLength,
-                "Available:", state.buffer.length - frameStart
-            );
-
-            return;
-        }
-
-        const jpeg = state.buffer.subarray(frameStart, frameEnd);
-
-        console.log(
-            "COMPLETE JPEG FRAME:",
-            jpeg.length,
-            "bytes"
-        );
-
-        broadcastFrame(jpeg);
-
-        totalFrames++;
-        totalBytes += jpeg.length;
-
-        const now = Date.now();
-
-        if (now - lastLogTime >= 5000) {
-
-            console.log(
-                `Frames received: ${totalFrames}, ` +
-                `Data received: ${(totalBytes / 1024).toFixed(1)} KB, ` +
-                `Viewers: ${clients.size}`
-            );
-
-            lastLogTime = now;
-        }
-
-        state.buffer = state.buffer.subarray(frameEnd + 2);
-    }
-}
-
 const server = http.createServer((req, res) => {
 
     const pathname = new URL(
@@ -125,42 +40,61 @@ const server = http.createServer((req, res) => {
         'http://localhost'
     ).pathname;
 
-    // PHONE UPLOAD
+    // RECEIVE JPEG FROM ANDROID
     if (req.method === 'POST' && pathname === '/push') {
 
-        console.log("PHONE CONNECTED TO /push");
+        console.log('PHONE CONNECTED TO /push');
 
-        res.writeHead(200);
-        res.flushHeaders();
-
-        const state = {
-            buffer: Buffer.alloc(0)
-        };
+        const chunks = [];
+        let totalSize = 0;
+        const MAX_SIZE = 5 * 1024 * 1024;
 
         req.on('data', chunk => {
 
-            console.log(
-                "PHONE DATA RECEIVED:",
-                chunk.length,
-                "bytes"
-            );
+            totalSize += chunk.length;
 
-            state.buffer = Buffer.concat([
-                state.buffer,
-                chunk
-            ]);
+            if (totalSize > MAX_SIZE) {
+                req.destroy();
+                return;
+            }
 
-            processFrames(state);
+            chunks.push(chunk);
         });
 
         req.on('end', () => {
-            console.log('Phone upload ended');
-            res.end();
+
+            const jpeg = Buffer.concat(chunks);
+
+            if (jpeg.length === 0) {
+                res.writeHead(400);
+                res.end('Empty frame');
+                return;
+            }
+
+            totalFrames++;
+
+            broadcastFrame(jpeg);
+
+            if (totalFrames % 30 === 0) {
+                console.log(
+                    'Frames received:',
+                    totalFrames,
+                    'JPEG size:',
+                    jpeg.length,
+                    'Viewers:',
+                    clients.size
+                );
+            }
+
+            res.writeHead(200, {
+                'Content-Type': 'text/plain'
+            });
+
+            res.end('OK');
         });
 
         req.on('error', error => {
             console.log('Upload error:', error.message);
-            res.destroy();
         });
 
         return;
@@ -170,7 +104,9 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET' && pathname === '/stream') {
 
         res.writeHead(200, {
-            'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+            'Content-Type':
+                'multipart/x-mixed-replace; boundary=frame',
+
             'Cache-Control': 'no-cache, no-store',
             'Connection': 'keep-alive',
             'X-Accel-Buffering': 'no'
@@ -180,11 +116,19 @@ const server = http.createServer((req, res) => {
 
         clients.add(res);
 
-        console.log('Viewer connected. Total:', clients.size);
+        console.log(
+            'Viewer connected. Total:',
+            clients.size
+        );
 
-        req.on('close', () => {
+        res.on('close', () => {
+
             clients.delete(res);
-            console.log('Viewer disconnected. Total:', clients.size);
+
+            console.log(
+                'Viewer disconnected. Total:',
+                clients.size
+            );
         });
 
         return;
@@ -202,7 +146,8 @@ const server = http.createServer((req, res) => {
             <html>
             <head>
                 <title>Camera Demo</title>
-                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta name="viewport"
+                      content="width=device-width, initial-scale=1">
             </head>
 
             <body style="margin:0;background:black">
